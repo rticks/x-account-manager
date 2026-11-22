@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>X Account Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="header-left">
+          <div class="brand-badge" aria-hidden="true">
+            <img src="../icons/icon48.png" alt="" width="26" height="26" />
+          </div>
+          <div class="header-title-wrap">
+            <h1 class="header-title">X Account Manager</h1>
+            <span id="accountCountPill" class="count-pill">0件</span>
+          </div>
+        </div>
+        <button
+          id="toggleSettingsBtn"
+          type="button"
+          class="icon-btn"
+          title="設定・バックアップ"
+          aria-label="設定・バックアップ"
+          aria-expanded="false"
+        >
+          ⚙
+        </button>
+      </header>
+
+      <main id="mainView" class="main-view">
+        <section class="session-card" aria-label="現在のブラウザセッション">
+          <div class="session-card-top">
+            <div id="currentAvatar" class="avatar avatar-lg" aria-hidden="true"></div>
+            <div class="session-info">
+              <div class="session-title-row">
+                <span id="currentDisplayName" class="session-name">確認中...</span>
+                <span id="currentStatusPill" class="status-pill">確認中</span>
+              </div>
+              <div id="currentSubtext" class="session-subtext">Xのセッションを読み込んでいます</div>
+            </div>
+          </div>
+
+          <div id="multiImportBanner" class="multi-import-banner hidden">
+            <p id="multiImportText" class="multi-import-text"></p>
+            <button id="importAllCurrentBtn" type="button" class="btn btn-primary btn-sm"></button>
+          </div>
+
+          <div class="session-actions">
+            <button id="saveCurrentBtn" type="button" class="btn btn-primary hidden">
+              現在のアカウントを保存
+            </button>
+            <button id="refreshCurrentBtn" type="button" class="btn btn-secondary hidden">
+              Cookie更新
+            </button>
+            <button id="newLoginBtn" type="button" class="btn btn-ghost">
+              + 新規ログイン
+            </button>
+          </div>
+
+          <div id="newLoginConfirmBar" class="inline-confirm hidden" role="alert">
+            <p class="inline-confirm-text">
+              現在のアカウントはまだ保存されていません。保存してから新規ログインしますか？
+            </p>
+            <div class="inline-confirm-actions">
+              <button id="confirmSaveAndNewBtn" type="button" class="btn btn-primary btn-sm">
+                保存して新規ログイン
+              </button>
+              <button id="confirmSkipAndNewBtn" type="button" class="btn btn-danger btn-sm">
+                保存せず新規ログイン
+              </button>
+              <button id="cancelNewLoginBtn" type="button" class="btn btn-ghost btn-sm">
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section id="searchSection" class="search-section hidden">
+          <input
+            id="searchInput"
+            type="search"
+            class="search-input"
+            placeholder="アカウント名・@ID・メモで検索..."
+            autocomplete="off"
+          />
+        </section>
+
+        <section class="accounts-section" aria-label="保存済みアカウント一覧">
+          <div id="accountsList" class="accounts-list"></div>
+
+          <div id="emptyState" class="empty-state hidden">
+            <div class="empty-icon">🔑</div>
+            <p class="empty-title">保存済みのアカウントがありません</p>
+            <p class="empty-desc">
+              X (x.com) にログインした状態で上の「現在のアカウントを保存」を押すと、5アカウントの制限を超えて何個でも切り替えて使えます。
+            </p>
+          </div>
+
+          <div id="noSearchResults" class="empty-state hidden">
+            <p class="empty-title">一致するアカウントがありません</p>
+          </div>
+        </section>
+      </main>
+
+      <section id="settingsView" class="settings-view hidden" aria-label="設定とバックアップ">
+        <div class="panel-header">
+          <h2 class="panel-title">設定・バックアップ</h2>
+          <button id="backToMainBtn" type="button" class="btn btn-ghost btn-sm">戻る</button>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="settings-heading">動作設定</h3>
+          <label class="toggle-row">
+            <input id="settingAutoUpdate" type="checkbox" />
+            <span class="toggle-text">
+              <strong>切替時に現在のCookieを自動更新</strong>
+              <small>保存済みアカウントを使っている場合、別アカウントへ切り替える前に最新Cookieを上書き保存します。</small>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <input id="settingReloadAll" type="checkbox" />
+            <span class="toggle-text">
+              <strong>開いているすべてのXタブを再読み込み</strong>
+              <small>オフにするとアクティブなXタブのみ再読み込みします。</small>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <input id="settingExcludeAuthMulti" type="checkbox" />
+            <span class="toggle-text">
+              <strong>auth_multi を保存から除外する（推奨）</strong>
+              <small>X標準の5アカウント切替用Cookieを除外し、アカウント間の混在を防ぎます。</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="settings-heading">バックアップ / 別ブラウザ移行</h3>
+          <div class="warning-box">
+            エクスポートしたJSONには <code>auth_token</code> が含まれます。第三者に共有しないでください。
+          </div>
+
+          <div class="backup-buttons">
+            <button id="exportAllBtn" type="button" class="btn btn-secondary">
+              全アカウントをJSONエクスポート
+            </button>
+            <label class="btn btn-ghost file-btn">
+              JSONファイルからインポート
+              <input id="importFileInput" type="file" accept=".json,application/json" hidden />
+            </label>
+          </div>
+
+          <div class="paste-import-wrap">
+            <label for="importTextarea" class="field-label">
+              JSONを貼り付けてインポート（バックアップJSON / Cookie配列に対応）
+            </label>
+            <textarea
+              id="importTextarea"
+              class="textarea"
+              rows="4"
+              placeholder='[{"name":"auth_token","value":"...","domain":".x.com"}] またはバックアップJSON'
+            ></textarea>
+            <button id="importPasteBtn" type="button" class="btn btn-primary btn-sm">
+              貼り付けたJSONをインポート
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="settings-heading">重要な使い方ガイド</h3>
+          <div class="guide-box">
+            Xの画面から「ログアウト」を押すと、保存済みのトークンがXサーバー側で失効します。別アカウントを追加するときは必ず拡張機能の「+ 新規ログイン」を使ってください。
+          </div>
+        </div>
+      </section>
+
+      <div id="editModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+        <div class="modal-card">
+          <h2 id="editModalTitle" class="modal-title">アカウント情報を編集</h2>
+          <form id="editForm" class="modal-form">
+            <label class="field-label" for="editDisplayName">表示名</label>
+            <input id="editDisplayName" type="text" class="text-input" placeholder="例: サブ垢1" />
+
+            <label class="field-label" for="editScreenName">@ユーザー名</label>
+            <input id="editScreenName" type="text" class="text-input" placeholder="例: sub_account" />
+
+            <label class="field-label" for="editMemo">メモ</label>
+            <input id="editMemo" type="text" class="text-input" placeholder="例: 仕事用 / 情報収集用" />
+
+            <div class="modal-actions">
+              <button id="cancelEditBtn" type="button" class="btn btn-ghost">キャンセル</button>
+              <button type="submit" class="btn btn-primary">保存</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

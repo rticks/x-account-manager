@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check all JavaScript files
+        run: |
+          for f in scripts/*.mjs src/*.js src/lib/*.js tests/*.mjs; do
+            node --check "$f"
+          done
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build extension ZIP package
+        run: npm run package
