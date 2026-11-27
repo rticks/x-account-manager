@@ -8,6 +8,7 @@ import {
   deleteAccount,
   loadState,
   mergeImportPayload,
+  normalizeTags,
   sanitizeAvatarUrl,
   saveState,
   sortAccounts,
@@ -209,4 +210,61 @@ test('buildExportPayload and mergeImportPayload roundtrip and support raw cookie
   const deleted = deleteAccount(edited.state, 'uid:4');
   assert.equal(deleted.deleted, true);
   assert.equal(deleted.state.accounts.length, 3);
+});
+
+test('normalizeTags, tags persistence, preserveLastUsedAt, closePopupOnSwitch, and domain filtering in mergeImportPayload', async () => {
+  assert.deepEqual(normalizeTags(' #仕事, 開発、#仕事  情報収集 '), ['仕事', '開発', '情報収集']);
+  assert.deepEqual(normalizeTags(['#Alpha', 'alpha', 'Beta']), ['Alpha', 'Beta']);
+
+  const storage = createMemoryStorage();
+  let state = await loadState(storage);
+  assert.equal(state.settings.closePopupOnSwitch, true);
+  state.settings.closePopupOnSwitch = false;
+  await saveState(state, storage);
+  const reloaded = await loadState(storage);
+  assert.equal(reloaded.settings.closePopupOnSwitch, false);
+
+  ({ state } = upsertAccount(createDefaultState(), {
+    userId: '500',
+    screenName: 'tagged',
+    displayName: 'Tagged',
+    tags: '仕事, 開発',
+    cookies: makeCookies('500', 'tok-500'),
+    now: 1000,
+  }));
+  assert.deepEqual(state.accounts[0].tags, ['仕事', '開発']);
+  assert.deepEqual(toPublicAccount(state.accounts[0]).tags, ['仕事', '開発']);
+
+  // preserveLastUsedAt keeps original lastUsedAt while updating cookies
+  const refreshed = upsertAccount(state, {
+    userId: '500',
+    cookies: makeCookies('500', 'tok-500-v2'),
+    now: 9000,
+    preserveLastUsedAt: true,
+  });
+  assert.equal(refreshed.account.lastUsedAt, 1000);
+  assert.equal(refreshed.account.updatedAt, 9000);
+  assert.deepEqual(refreshed.account.tags, ['仕事', '開発']);
+
+  const metaUpdated = updateAccountMeta(refreshed.state, 'uid:500', { tags: '#趣味, #サブ' }, 9500);
+  assert.deepEqual(metaUpdated.account.tags, ['趣味', 'サブ']);
+
+  const exported = buildExportPayload(metaUpdated.state);
+  assert.deepEqual(exported.accounts[0].tags, ['趣味', 'サブ']);
+
+  // Raw cookie import strips non-X domains (box.com, google.com)
+  const mixedImport = mergeImportPayload(
+    createDefaultState(),
+    [
+      ...makeCookies('600', 'tok-600'),
+      { name: 'SID', value: 'evil', domain: '.google.com', path: '/', session: true },
+      { name: 'box_sess', value: 'nope', domain: '.box.com', path: '/', session: true },
+    ],
+    2000
+  );
+  assert.equal(mixedImport.importedCount, 1);
+  assert.deepEqual(
+    mixedImport.state.accounts[0].cookies.map((c) => c.domain),
+    ['.x.com', '.x.com']
+  );
 });

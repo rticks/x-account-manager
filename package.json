@@ -1,6 +1,6 @@
 {
   "name": "x-account-manager",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Chrome/Brave extension to save and switch unlimited X (x.com) accounts via local session cookies",
@@ -8,6 +8,7 @@
     "test": "node --test tests/*.test.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "store-assets": "node scripts/generate-store-assets.mjs",
+    "screenshots": "node scripts/generate-screenshots.mjs",
     "package": "node scripts/package-zip.mjs",
     "publish:cws": "node scripts/publish-cws.mjs"
   }

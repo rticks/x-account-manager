@@ -11,9 +11,40 @@ export function createDefaultState() {
       autoUpdateOnSwitch: true,
       reloadAllXTabs: true,
       excludeAuthMulti: true,
+      closePopupOnSwitch: true,
     },
     accounts: [],
   };
+}
+
+/**
+ * Normalizes tags from a string or array into a deduplicated array (max 10 tags, leading `#` stripped).
+ * @param {unknown} input
+ * @returns {string[]}
+ */
+export function normalizeTags(input) {
+  let rawItems = [];
+  if (Array.isArray(input)) {
+    rawItems = input;
+  } else if (typeof input === 'string') {
+    rawItems = input.split(/[,、\s\u3000]+/);
+  } else {
+    return [];
+  }
+
+  const seenLower = new Set();
+  const tags = [];
+  for (const item of rawItems) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.trim().replace(/^#+/, '').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seenLower.has(key)) continue;
+    seenLower.add(key);
+    tags.push(cleaned);
+    if (tags.length >= 10) break;
+  }
+  return tags;
 }
 
 /**
@@ -69,6 +100,10 @@ function normalizeSettings(raw) {
       typeof raw.reloadAllXTabs === 'boolean' ? raw.reloadAllXTabs : defaults.reloadAllXTabs,
     excludeAuthMulti:
       typeof raw.excludeAuthMulti === 'boolean' ? raw.excludeAuthMulti : defaults.excludeAuthMulti,
+    closePopupOnSwitch:
+      typeof raw.closePopupOnSwitch === 'boolean'
+        ? raw.closePopupOnSwitch
+        : defaults.closePopupOnSwitch,
   };
 }
 
@@ -94,6 +129,7 @@ function normalizeStoredAccount(raw, now = Date.now()) {
     displayName: typeof raw.displayName === 'string' ? raw.displayName.trim() : '',
     avatarUrl: sanitizeAvatarUrl(raw.avatarUrl),
     memo: typeof raw.memo === 'string' ? raw.memo.trim() : '',
+    tags: normalizeTags(raw.tags),
     pinned: Boolean(raw.pinned),
     cookies,
     savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : now,
@@ -157,9 +193,12 @@ export function upsertAccount(
     displayName,
     avatarUrl,
     memo,
+    tags,
     pinned,
     cookies,
     now = Date.now(),
+    lastUsedAt,
+    preserveLastUsedAt = false,
   }
 ) {
   const list = Array.isArray(state?.accounts) ? [...state.accounts] : [];
@@ -183,9 +222,16 @@ export function upsertAccount(
   const cleanAvatarUrl = sanitizeAvatarUrl(avatarUrl);
   const hasExplicitMemo = typeof memo === 'string';
   const cleanMemo = hasExplicitMemo ? memo.trim() : undefined;
+  const hasExplicitTags = tags !== undefined;
+  const cleanTags = hasExplicitTags ? normalizeTags(tags) : undefined;
 
   if (existingIndex >= 0) {
     const prev = list[existingIndex];
+    const resolvedLastUsedAt = preserveLastUsedAt
+      ? prev.lastUsedAt || now
+      : typeof lastUsedAt === 'number'
+        ? lastUsedAt
+        : now;
     const updated = {
       ...prev,
       id: prev.id || resolvedId,
@@ -194,11 +240,12 @@ export function upsertAccount(
       displayName: cleanDisplayName || prev.displayName || '',
       avatarUrl: cleanAvatarUrl || prev.avatarUrl || '',
       memo: hasExplicitMemo ? cleanMemo : prev.memo || '',
+      tags: hasExplicitTags ? cleanTags : normalizeTags(prev.tags),
       pinned: typeof pinned === 'boolean' ? pinned : Boolean(prev.pinned),
       cookies: Array.isArray(cookies) ? cookies : prev.cookies,
       savedAt: prev.savedAt || now,
       updatedAt: now,
-      lastUsedAt: now,
+      lastUsedAt: resolvedLastUsedAt,
     };
     list[existingIndex] = updated;
     return {
@@ -208,6 +255,7 @@ export function upsertAccount(
     };
   }
 
+  const createdLastUsedAt = typeof lastUsedAt === 'number' ? lastUsedAt : now;
   const created = {
     id: resolvedId,
     userId: resolvedUserId,
@@ -215,11 +263,12 @@ export function upsertAccount(
     displayName: cleanDisplayName,
     avatarUrl: cleanAvatarUrl,
     memo: cleanMemo || '',
+    tags: hasExplicitTags ? cleanTags : [],
     pinned: Boolean(pinned),
     cookies: Array.isArray(cookies) ? cookies : [],
     savedAt: now,
     updatedAt: now,
-    lastUsedAt: now,
+    lastUsedAt: createdLastUsedAt,
   };
   list.push(created);
 
@@ -231,7 +280,7 @@ export function upsertAccount(
 }
 
 /**
- * Updates metadata fields (`displayName`, `screenName`, `memo`, `pinned`) for an account.
+ * Updates metadata fields (`displayName`, `screenName`, `memo`, `tags`, `pinned`) for an account.
  * @param {object} state
  * @param {string} accountId
  * @param {object} patch
@@ -255,6 +304,7 @@ export function updateAccountMeta(state, accountId, patch = {}, now = Date.now()
         ? normalizeScreenName(patch.screenName)
         : prev.screenName,
     memo: typeof patch.memo === 'string' ? patch.memo.trim() : prev.memo,
+    tags: patch.tags !== undefined ? normalizeTags(patch.tags) : normalizeTags(prev.tags),
     pinned: typeof patch.pinned === 'boolean' ? patch.pinned : Boolean(prev.pinned),
     updatedAt: now,
   };
@@ -311,6 +361,7 @@ export function toPublicAccount(account) {
     displayName: account.displayName || '',
     avatarUrl: sanitizeAvatarUrl(account.avatarUrl),
     memo: account.memo || '',
+    tags: normalizeTags(account.tags),
     pinned: Boolean(account.pinned),
     cookieCount: Array.isArray(account.cookies) ? account.cookies.length : 0,
     hasAuthToken: meta.hasAuthToken,
@@ -342,6 +393,7 @@ export function buildExportPayload(state, accountId = null, now = Date.now()) {
       displayName: acc.displayName,
       avatarUrl: sanitizeAvatarUrl(acc.avatarUrl),
       memo: acc.memo,
+      tags: normalizeTags(acc.tags),
       pinned: Boolean(acc.pinned),
       cookies: Array.isArray(acc.cookies) ? acc.cookies : [],
       savedAt: acc.savedAt,
@@ -414,6 +466,7 @@ export function mergeImportPayload(state, payload, now = Date.now()) {
 
     const filteredCookies = filterCookiesForSave(rawAcc.cookies, {
       excludeAuthMulti,
+      onlyXDomains: true,
       nowSec: now / 1000,
     });
     const meta = extractSessionMeta(filteredCookies);
@@ -432,6 +485,7 @@ export function mergeImportPayload(state, payload, now = Date.now()) {
       displayName: rawAcc.displayName,
       avatarUrl: rawAcc.avatarUrl,
       memo: typeof rawAcc.memo === 'string' ? rawAcc.memo : undefined,
+      tags: rawAcc.tags !== undefined ? rawAcc.tags : undefined,
       pinned: typeof rawAcc.pinned === 'boolean' ? rawAcc.pinned : undefined,
       cookies: filteredCookies,
       now,

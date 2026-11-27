@@ -2,6 +2,8 @@ import {
   X_DOMAINS,
   dedupeCookies,
   extractSessionMeta,
+  isFirstPartyOrUnpartitioned,
+  isXDomain,
   toRemoveDetails,
   toSetDetails,
 } from './cookie-utils.js';
@@ -43,7 +45,9 @@ export async function getAllXCookies(storeId) {
   }
 
   const results = await Promise.all(batches);
-  return dedupeCookies(results.flat());
+  return dedupeCookies(results.flat()).filter(
+    (cookie) => isXDomain(cookie.domain) && isFirstPartyOrUnpartitioned(cookie)
+  );
 }
 
 /**
@@ -84,27 +88,11 @@ export async function clearAllXCookies(storeId) {
   return removed;
 }
 
-/**
- * Clears existing X cookies in the store and applies the saved account cookies.
- * @param {Array<object>} cookies
- * @param {string} storeId
- * @returns {Promise<{ applied: number, failed: number }>}
- */
-export async function applyAccountCookies(cookies, storeId) {
-  if (!Array.isArray(cookies) || cookies.length === 0) {
-    throw new Error('保存されたCookieが空のため切り替えできません');
-  }
-
-  await clearAllXCookies(storeId);
-
-  const nowSec = Date.now() / 1000;
+async function setPreparedCookies(prepared, storeId) {
   let applied = 0;
   let failed = 0;
 
-  for (const cookie of cookies) {
-    const details = toSetDetails(cookie, storeId, nowSec);
-    if (!details) continue;
-
+  for (const details of prepared) {
     let setOk = false;
     try {
       const result = await chrome.cookies.set(details);
@@ -115,19 +103,6 @@ export async function applyAccountCookies(cookies, storeId) {
       setOk = false;
     }
 
-    if (!setOk && details.partitionKey) {
-      try {
-        const fallback = { ...details };
-        delete fallback.partitionKey;
-        const result = await chrome.cookies.set(fallback);
-        if (result) {
-          setOk = true;
-        }
-      } catch {
-        setOk = false;
-      }
-    }
-
     if (setOk) {
       applied += 1;
     } else {
@@ -135,9 +110,56 @@ export async function applyAccountCookies(cookies, storeId) {
     }
   }
 
+  return { applied, failed };
+}
+
+/**
+ * Validates target cookies first, snapshots previous session for rollback,
+ * clears existing X cookies, and applies the saved account cookies.
+ * @param {Array<object>} cookies
+ * @param {string} storeId
+ * @returns {Promise<{ applied: number, failed: number }>}
+ */
+export async function applyAccountCookies(cookies, storeId) {
+  if (!Array.isArray(cookies) || cookies.length === 0) {
+    throw new Error('保存されたCookieが空のため切り替えできません');
+  }
+
+  const nowSec = Date.now() / 1000;
+  const prepared = [];
+  for (const cookie of cookies) {
+    if (!cookie || !isXDomain(cookie.domain) || !isFirstPartyOrUnpartitioned(cookie)) {
+      continue;
+    }
+    const details = toSetDetails(cookie, storeId, nowSec);
+    if (details) {
+      prepared.push(details);
+    }
+  }
+
+  const hasValidAuthToken = prepared.some(
+    (d) => d.name === 'auth_token' && typeof d.value === 'string' && d.value.length > 0
+  );
+  if (!hasValidAuthToken) {
+    throw new Error('保存されたCookieに有効な auth_token がないか期限切れのため切り替えを中断しました');
+  }
+
+  const previousCookies = await getAllXCookies(storeId);
+  await clearAllXCookies(storeId);
+
+  const { applied, failed } = await setPreparedCookies(prepared, storeId);
+
   const verifiedCookies = await getAllXCookies(storeId);
   const meta = extractSessionMeta(verifiedCookies);
   if (!meta.hasAuthToken) {
+    // Best-effort rollback so failed switch does not leave user signed out unnecessarily.
+    if (previousCookies.length > 0) {
+      await clearAllXCookies(storeId).catch(() => {});
+      const rollbackDetails = previousCookies
+        .map((c) => toSetDetails(c, storeId, Date.now() / 1000))
+        .filter(Boolean);
+      await setPreparedCookies(rollbackDetails, storeId).catch(() => {});
+    }
     throw new Error('auth_token Cookieの適用に失敗しました。Cookieが期限切れか無効の可能性があります。');
   }
 

@@ -7,6 +7,9 @@ import {
   dedupeCookies,
   extractSessionMeta,
   filterCookiesForSave,
+  isFirstPartyOrUnpartitioned,
+  isPrimaryXDomain,
+  isXDomain,
   parseAuthMulti,
   parseTwid,
   toRemoveDetails,
@@ -431,4 +434,67 @@ test('buildAccountCookiesFromAuthMulti isolates tokens/twid, strips active cooki
   assert.equal(fbTwid.domain, '.x.com');
   assert.equal(fbTwid.httpOnly, false);
   assert.equal(fbTwid.value, 'u%3D300');
+});
+
+test('isXDomain, isPrimaryXDomain, and isFirstPartyOrUnpartitioned strictly validate domains and partitionKey', () => {
+  assert.equal(isXDomain('.x.com'), true);
+  assert.equal(isXDomain('api.x.com'), true);
+  assert.equal(isXDomain('.twitter.com'), true);
+  assert.equal(isXDomain('box.com'), false);
+  assert.equal(isXDomain('dropbox.com'), false);
+  assert.equal(isXDomain('notx.com'), false);
+
+  assert.equal(isPrimaryXDomain('.x.com'), true);
+  assert.equal(isPrimaryXDomain('.twitter.com'), false);
+  assert.equal(isPrimaryXDomain('dropbox.com'), false);
+
+  assert.equal(isFirstPartyOrUnpartitioned({ name: 'a' }), true);
+  assert.equal(
+    isFirstPartyOrUnpartitioned({ name: 'a', partitionKey: { topLevelSite: 'https://x.com' } }),
+    true
+  );
+  assert.equal(
+    isFirstPartyOrUnpartitioned({
+      name: 'a',
+      partitionKey: { topLevelSite: 'https://x.com', hasCrossSiteAncestor: true },
+    }),
+    false
+  );
+  assert.equal(
+    isFirstPartyOrUnpartitioned({ name: 'a', partitionKey: { topLevelSite: 'https://example.com' } }),
+    false
+  );
+});
+
+test('filterCookiesForSave rejects non-X domains and cross-site partitioned cookies', () => {
+  const nowSec = 1_700_000_000;
+  const saved = filterCookiesForSave(
+    [
+      { name: 'auth_token', value: 'ok', domain: '.x.com', path: '/', session: true },
+      { name: 'bad_dom', value: 'no', domain: '.dropbox.com', path: '/', session: true },
+      { name: 'other', value: 'no', domain: '.google.com', path: '/', session: true },
+      {
+        name: 'embed_ct0',
+        value: 'cross-site',
+        domain: '.x.com',
+        path: '/',
+        session: true,
+        partitionKey: { topLevelSite: 'https://blog.example.com' },
+      },
+      {
+        name: 'fp_part',
+        value: 'keep',
+        domain: '.x.com',
+        path: '/',
+        session: true,
+        partitionKey: { topLevelSite: 'https://x.com' },
+      },
+    ],
+    { nowSec }
+  );
+
+  assert.deepEqual(
+    saved.map((c) => c.name),
+    ['auth_token', 'fp_part']
+  );
 });

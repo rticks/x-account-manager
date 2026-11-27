@@ -3,6 +3,58 @@ export const AUTH_MULTI_NAME = 'auth_multi';
 
 const VALID_SAME_SITE = new Set(['no_restriction', 'lax', 'strict']);
 
+function cleanHostname(domain) {
+  if (typeof domain !== 'string') return '';
+  return domain.trim().toLowerCase().replace(/^\.+/, '');
+}
+
+/**
+ * Checks whether a cookie domain belongs strictly to x.com or *.x.com.
+ * @param {string | undefined | null} domain
+ * @returns {boolean}
+ */
+export function isPrimaryXDomain(domain) {
+  const host = cleanHostname(domain);
+  return host === 'x.com' || host.endsWith('.x.com');
+}
+
+/**
+ * Checks whether a cookie domain belongs strictly to x.com, *.x.com, twitter.com, or *.twitter.com.
+ * @param {string | undefined | null} domain
+ * @returns {boolean}
+ */
+export function isXDomain(domain) {
+  const host = cleanHostname(domain);
+  return (
+    host === 'x.com' ||
+    host.endsWith('.x.com') ||
+    host === 'twitter.com' ||
+    host.endsWith('.twitter.com')
+  );
+}
+
+/**
+ * Returns true if the cookie is unpartitioned or partitioned strictly under an X/Twitter top-level site
+ * without a cross-site ancestor (prevents cross-site embedded tweet cookies from polluting first-party state).
+ * @param {object | undefined | null} cookie
+ * @returns {boolean}
+ */
+export function isFirstPartyOrUnpartitioned(cookie) {
+  if (!cookie || !cookie.partitionKey) return true;
+  const pk = cookie.partitionKey;
+  if (typeof pk !== 'object') return false;
+  if (pk.hasCrossSiteAncestor === true) return false;
+  const site = typeof pk.topLevelSite === 'string' ? pk.topLevelSite.trim() : '';
+  if (!site) return false;
+
+  try {
+    const host = site.includes('://') ? new URL(site).hostname : site;
+    return isXDomain(host);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Normalizes a cookie's sameSite attribute to Chrome cookies API values.
  * @param {string | undefined | null} value
@@ -86,15 +138,16 @@ export function extractSessionMeta(cookies) {
   let hasAuthMulti = false;
   let authMultiEntries = [];
 
-  // Prefer x.com cookies over twitter.com if both exist
-  const sorted = [...list].sort((a, b) => {
-    const aIsX = String(a?.domain || '').includes('x.com') ? 1 : 0;
-    const bIsX = String(b?.domain || '').includes('x.com') ? 1 : 0;
-    return aIsX - bIsX;
-  });
+  // Prefer x.com cookies over twitter.com if both exist; ignore non-X and cross-site partitioned cookies.
+  const sorted = [...list]
+    .filter((cookie) => cookie && typeof cookie.name === 'string' && isXDomain(cookie.domain) && isFirstPartyOrUnpartitioned(cookie))
+    .sort((a, b) => {
+      const aIsX = isPrimaryXDomain(a?.domain) ? 1 : 0;
+      const bIsX = isPrimaryXDomain(b?.domain) ? 1 : 0;
+      return aIsX - bIsX;
+    });
 
   for (const cookie of sorted) {
-    if (!cookie || typeof cookie.name !== 'string') continue;
     const val = typeof cookie.value === 'string' ? cookie.value : '';
     if (cookie.name === 'auth_token' && val.length > 0) {
       hasAuthToken = true;
@@ -211,12 +264,17 @@ export function normalizeCookieForStorage(cookie) {
  * @param {{ excludeAuthMulti?: boolean, nowSec?: number }} [options]
  * @returns {Array<object>}
  */
-export function filterCookiesForSave(cookies, { excludeAuthMulti = true, nowSec = Date.now() / 1000 } = {}) {
+export function filterCookiesForSave(
+  cookies,
+  { excludeAuthMulti = true, onlyXDomains = true, nowSec = Date.now() / 1000 } = {}
+) {
   const deduped = dedupeCookies(cookies);
   const result = [];
 
   for (const raw of deduped) {
     if (!raw || typeof raw.name !== 'string' || typeof raw.domain !== 'string') continue;
+    if (onlyXDomains && !isXDomain(raw.domain)) continue;
+    if (!isFirstPartyOrUnpartitioned(raw)) continue;
     if (excludeAuthMulti && raw.name === AUTH_MULTI_NAME) continue;
     if (isCookieExpired(raw, nowSec)) continue;
     result.push(normalizeCookieForStorage(raw));
@@ -327,8 +385,8 @@ const ACTIVE_ACCOUNT_COOKIE_NAMES = new Set([
 function pickTemplateCookie(cookies, name) {
   const list = Array.isArray(cookies) ? cookies : [];
   return (
-    list.find((c) => c?.name === name && String(c?.domain || '').includes('x.com')) ||
-    list.find((c) => c?.name === name) ||
+    list.find((c) => c?.name === name && isPrimaryXDomain(c?.domain) && isFirstPartyOrUnpartitioned(c)) ||
+    list.find((c) => c?.name === name && isXDomain(c?.domain) && isFirstPartyOrUnpartitioned(c)) ||
     null
   );
 }

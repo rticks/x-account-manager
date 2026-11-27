@@ -11,11 +11,11 @@
       <header class="header">
         <div class="header-left">
           <div class="brand-badge" aria-hidden="true">
-            <img src="../icons/icon48.png" alt="" width="26" height="26" />
+            <img src="../icons/icon48.png" alt="" width="22" height="22" />
           </div>
           <div class="header-title-wrap">
             <h1 class="header-title">X Account Manager</h1>
-            <span id="accountCountPill" class="count-pill">0件</span>
+            <span id="accountCountPill" class="count-pill">0</span>
           </div>
         </div>
         <button
@@ -26,20 +26,58 @@
           aria-label="設定・バックアップ"
           aria-expanded="false"
         >
-          ⚙
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M6.6 1.5h2.8l.4 1.7c.4.15.78.35 1.12.6l1.68-.55 1.4 2.42-1.28 1.15c.05.22.08.45.08.68s-.03.46-.08.68l1.28 1.15-1.4 2.42-1.68-.55c-.34.25-.72.45-1.12.6l-.4 1.7H6.6l-.4-1.7a4.6 4.6 0 0 1-1.12-.6l-1.68.55L2 9.33l1.28-1.15A3.6 3.6 0 0 1 3.2 7.5c0-.23.03-.46.08-.68L2 5.67l1.4-2.42 1.68.55c.34-.25.72-.45 1.12-.6l.4-1.7Z"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linejoin="miter"
+            />
+            <rect x="6.2" y="5.7" width="3.6" height="3.6" stroke="currentColor" stroke-width="1.35" />
+          </svg>
         </button>
       </header>
 
       <main id="mainView" class="main-view">
-        <section class="session-card" aria-label="現在のブラウザセッション">
+        <section id="sessionCard" class="session-card" aria-label="現在のブラウザセッション">
           <div class="session-card-top">
-            <div id="currentAvatar" class="avatar avatar-lg" aria-hidden="true"></div>
+            <div id="currentAvatar" class="avatar avatar-md" aria-hidden="true"></div>
             <div class="session-info">
               <div class="session-title-row">
                 <span id="currentDisplayName" class="session-name">確認中...</span>
                 <span id="currentStatusPill" class="status-pill">確認中</span>
               </div>
               <div id="currentSubtext" class="session-subtext">Xのセッションを読み込んでいます</div>
+            </div>
+            <div class="session-inline-actions">
+              <button id="saveCurrentBtn" type="button" class="btn btn-primary btn-sm hidden">
+                保存
+              </button>
+              <button
+                id="refreshCurrentBtn"
+                type="button"
+                class="icon-btn hidden"
+                title="Cookieを更新"
+                aria-label="Cookieを更新"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M13.5 2.5V6.2H9.8M2.5 13.5V9.8H6.2M3.1 6.4A5.5 5.5 0 0 1 13.2 5.9M12.9 9.6A5.5 5.5 0 0 1 2.8 10.1"
+                    stroke="currentColor"
+                    stroke-width="1.35"
+                    stroke-linecap="square"
+                    stroke-linejoin="miter"
+                  />
+                </svg>
+              </button>
+              <button
+                id="newLoginBtn"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                title="保存済みセッションを消さずに別アカウントを追加ログイン"
+              >
+                + 新規
+              </button>
             </div>
           </div>
 
@@ -48,28 +86,14 @@
             <button id="importAllCurrentBtn" type="button" class="btn btn-primary btn-sm"></button>
           </div>
 
-          <div class="session-actions">
-            <button id="saveCurrentBtn" type="button" class="btn btn-primary hidden">
-              現在のアカウントを保存
-            </button>
-            <button id="refreshCurrentBtn" type="button" class="btn btn-secondary hidden">
-              Cookie更新
-            </button>
-            <button id="newLoginBtn" type="button" class="btn btn-ghost">
-              + 新規ログイン
-            </button>
-          </div>
-
           <div id="newLoginConfirmBar" class="inline-confirm hidden" role="alert">
-            <p class="inline-confirm-text">
-              現在のアカウントはまだ保存されていません。保存してから新規ログインしますか？
-            </p>
+            <p id="newLoginConfirmText" class="inline-confirm-text"></p>
             <div class="inline-confirm-actions">
               <button id="confirmSaveAndNewBtn" type="button" class="btn btn-primary btn-sm">
                 保存して新規ログイン
               </button>
               <button id="confirmSkipAndNewBtn" type="button" class="btn btn-danger btn-sm">
-                保存せず新規ログイン
+                保存せず進む
               </button>
               <button id="cancelNewLoginBtn" type="button" class="btn btn-ghost btn-sm">
                 キャンセル
@@ -78,29 +102,53 @@
           </div>
         </section>
 
-        <section id="searchSection" class="search-section hidden">
-          <input
-            id="searchInput"
-            type="search"
-            class="search-input"
-            placeholder="アカウント名・@ID・メモで検索..."
-            autocomplete="off"
-          />
+        <section id="controlsSection" class="controls-section hidden">
+          <div id="searchWrap" class="search-wrap hidden">
+            <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="8.5" height="8.5" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.5 10.5L14.2 14.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
+            </svg>
+            <input
+              id="searchInput"
+              type="text"
+              class="search-input"
+              placeholder="検索"
+              autocomplete="off"
+            />
+            <kbd id="searchHintKbd" class="kbd-hint">/</kbd>
+            <button
+              id="clearSearchBtn"
+              type="button"
+              class="clear-search-btn hidden"
+              title="検索をクリア"
+              aria-label="検索をクリア"
+            >
+              ×
+            </button>
+          </div>
+
+          <div id="filterBar" class="filter-bar" role="tablist" aria-label="アカウント絞り込み"></div>
         </section>
 
         <section class="accounts-section" aria-label="保存済みアカウント一覧">
           <div id="accountsList" class="accounts-list"></div>
 
           <div id="emptyState" class="empty-state hidden">
-            <div class="empty-icon">🔑</div>
+            <svg class="empty-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" stroke="currentColor" stroke-width="1.5" />
+              <path d="M7 9h10M7 13h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" />
+            </svg>
             <p class="empty-title">保存済みのアカウントがありません</p>
             <p class="empty-desc">
-              X (x.com) にログインした状態で上の「現在のアカウントを保存」を押すと、5アカウントの制限を超えて何個でも切り替えて使えます。
+              X (x.com) にログインした状態で上の「保存」を押すと、5アカウントの制限を超えて何個でも切り替えて使えます。
             </p>
           </div>
 
           <div id="noSearchResults" class="empty-state hidden">
             <p class="empty-title">一致するアカウントがありません</p>
+            <button id="resetFilterBtn" type="button" class="btn btn-ghost btn-sm">
+              絞り込みをリセット
+            </button>
           </div>
         </section>
       </main>
@@ -113,6 +161,13 @@
 
         <div class="settings-group">
           <h3 class="settings-heading">動作設定</h3>
+          <label class="toggle-row">
+            <input id="settingCloseAfterSwitch" type="checkbox" />
+            <span class="toggle-text">
+              <strong>切替後にポップアップを自動で閉じる</strong>
+              <small>アカウント切り替え完了後、ポップアップを自動で閉じます。</small>
+            </span>
+          </label>
           <label class="toggle-row">
             <input id="settingAutoUpdate" type="checkbox" />
             <span class="toggle-text">
@@ -171,7 +226,7 @@
         <div class="settings-group">
           <h3 class="settings-heading">重要な使い方ガイド</h3>
           <div class="guide-box">
-            Xの画面から「ログアウト」を押すと、保存済みのトークンがXサーバー側で失効します。別アカウントを追加するときは必ず拡張機能の「+ 新規ログイン」を使ってください。
+            Xの画面から「ログアウト」を押すと、保存済みのトークンがXサーバー側で失効します。別アカウントを追加するときは必ず拡張機能の「+ 新規」を使ってください。
           </div>
         </div>
       </section>
@@ -187,7 +242,11 @@
             <input id="editScreenName" type="text" class="text-input" placeholder="例: sub_account" />
 
             <label class="field-label" for="editMemo">メモ</label>
-            <input id="editMemo" type="text" class="text-input" placeholder="例: 仕事用 / 情報収集用" />
+            <input id="editMemo" type="text" class="text-input" placeholder="例: 連絡・情報収集用" />
+
+            <label class="field-label" for="editTags">タグ（カンマ・スペース区切りで複数可）</label>
+            <input id="editTags" type="text" class="text-input" placeholder="例: 仕事, 開発, 情報収集" />
+            <div id="existingTagChips" class="modal-tag-suggestions hidden"></div>
 
             <div class="modal-actions">
               <button id="cancelEditBtn" type="button" class="btn btn-ghost">キャンセル</button>

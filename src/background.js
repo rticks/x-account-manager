@@ -3,6 +3,7 @@ import {
   buildAccountCookiesFromAuthMulti,
   extractSessionMeta,
   filterCookiesForSave,
+  isPrimaryXDomain,
   parseAuthMulti,
 } from './lib/cookie-utils.js';
 import {
@@ -108,7 +109,7 @@ async function buildStatusResponse(state, context, scrapedProfile = undefined) {
 function findPreferredCookieValue(cookies, name) {
   const list = Array.isArray(cookies) ? cookies : [];
   const xCookie = list.find(
-    (c) => c?.name === name && typeof c.value === 'string' && c.value.length > 0 && String(c.domain || '').includes('x.com')
+    (c) => c?.name === name && typeof c.value === 'string' && c.value.length > 0 && isPrimaryXDomain(c.domain)
   );
   if (xCookie) return xCookie.value;
   const anyCookie = list.find(
@@ -128,13 +129,37 @@ async function saveCurrentSessionCookies(state, context, overrides = {}) {
     excludeAuthMulti: state.settings.excludeAuthMulti,
   });
 
-  const scraped = await resolveBestScrapedProfile(context);
+  let scraped = await resolveBestScrapedProfile(context);
+  let screenName = overrides.screenName || scraped?.screenName || '';
+  let displayName = overrides.displayName || scraped?.displayName || '';
+  let avatarUrl = overrides.avatarUrl || scraped?.avatarUrl || '';
+
+  if ((!screenName || !displayName || !avatarUrl) && meta.userId) {
+    const ct0Val = findPreferredCookieValue(rawCookies, 'ct0');
+    const profileMap = await fetchMultiAccountProfiles({
+      tab: context.tab,
+      windowId: context.windowId,
+      storeId: context.storeId,
+      ct0: ct0Val,
+    });
+    const apiProfile = profileMap.get(meta.userId);
+    if (apiProfile) {
+      screenName = screenName || apiProfile.screenName || '';
+      displayName = displayName || apiProfile.displayName || '';
+      avatarUrl = avatarUrl || apiProfile.avatarUrl || '';
+      if (!scraped && (screenName || displayName || avatarUrl)) {
+        scraped = { screenName, displayName, avatarUrl };
+      }
+    }
+  }
+
   const result = upsertAccount(state, {
     userId: meta.userId || '',
-    screenName: overrides.screenName || scraped?.screenName || '',
-    displayName: overrides.displayName || scraped?.displayName || '',
-    avatarUrl: overrides.avatarUrl || scraped?.avatarUrl || '',
+    screenName,
+    displayName,
+    avatarUrl,
     memo: typeof overrides.memo === 'string' ? overrides.memo : undefined,
+    tags: overrides.tags,
     cookies: filteredCookies,
   });
 
@@ -147,7 +172,106 @@ async function saveCurrentSessionCookies(state, context, overrides = {}) {
   };
 }
 
-async function handleMessage(message) {
+async function importAllCurrentAccounts(state, context) {
+  const rawCookies = await getAllXCookies(context.storeId);
+  const meta = extractSessionMeta(rawCookies);
+  const authMultiVal = findPreferredCookieValue(rawCookies, AUTH_MULTI_NAME);
+  const authMultiEntries = parseAuthMulti(authMultiVal);
+
+  if (!meta.hasAuthToken && authMultiEntries.length === 0) {
+    throw new Error('ログイン中のXアカウントが見つかりません');
+  }
+
+  const ct0Val = findPreferredCookieValue(rawCookies, 'ct0');
+  const profileMap = await fetchMultiAccountProfiles({
+    tab: context.tab,
+    windowId: context.windowId,
+    storeId: context.storeId,
+    ct0: ct0Val,
+  });
+  const scraped = meta.hasAuthToken ? await resolveBestScrapedProfile(context) : null;
+
+  const baseNow = Date.now();
+  let nextState = state;
+  let importedCount = 0;
+  let updatedCount = 0;
+  let skippedInvalidCount = 0;
+
+  if (meta.hasAuthToken) {
+    const filteredCookies = filterCookiesForSave(rawCookies, {
+      excludeAuthMulti: nextState.settings.excludeAuthMulti,
+    });
+    const activeProfile = meta.userId ? profileMap.get(meta.userId) : null;
+    const activeResult = upsertAccount(nextState, {
+      userId: meta.userId || '',
+      screenName: activeProfile?.screenName || scraped?.screenName || '',
+      displayName: activeProfile?.displayName || scraped?.displayName || '',
+      avatarUrl: activeProfile?.avatarUrl || scraped?.avatarUrl || '',
+      cookies: filteredCookies,
+      now: baseNow,
+      lastUsedAt: baseNow,
+    });
+    nextState = activeResult.state;
+    if (activeResult.isNew) {
+      importedCount += 1;
+    } else {
+      updatedCount += 1;
+    }
+  }
+
+  for (let idx = 0; idx < authMultiEntries.length; idx += 1) {
+    const { userId, authToken } = authMultiEntries[idx];
+    if (meta.hasAuthToken && meta.userId && userId === meta.userId) {
+      continue;
+    }
+
+    const profile = profileMap.get(userId);
+    if (profile && profile.isAuthValid === false) {
+      skippedInvalidCount += 1;
+      continue;
+    }
+
+    const isolatedCookies = buildAccountCookiesFromAuthMulti(rawCookies, {
+      userId,
+      authToken,
+    });
+    const entryResult = upsertAccount(nextState, {
+      userId,
+      displayName: profile?.displayName || '',
+      screenName: profile?.screenName || '',
+      avatarUrl: profile?.avatarUrl || '',
+      cookies: isolatedCookies,
+      now: baseNow,
+      lastUsedAt: baseNow - 1 - idx,
+      preserveLastUsedAt: true,
+    });
+    nextState = entryResult.state;
+    if (entryResult.isNew) {
+      importedCount += 1;
+    } else {
+      updatedCount += 1;
+    }
+  }
+
+  await saveState(nextState);
+  return {
+    state: nextState,
+    importedCount,
+    updatedCount,
+    skippedInvalidCount,
+    scraped,
+  };
+}
+
+let mutationQueue = Promise.resolve();
+
+function enqueueMutation(fn) {
+  const next = mutationQueue.then(fn, fn);
+  mutationQueue = next.catch(() => {});
+  return next;
+}
+
+async function executeMessage(message) {
   const type = message?.type;
   const context = await getActiveTabContext();
   let state = await loadState();
@@ -163,6 +287,7 @@ async function handleMessage(message) {
         displayName: message.displayName,
         avatarUrl: message.avatarUrl,
         memo: message.memo,
+        tags: message.tags,
       });
       const status = await buildStatusResponse(saved.state, context, saved.scraped);
       return {
@@ -173,85 +298,13 @@ async function handleMessage(message) {
     }
 
     case 'IMPORT_ALL_CURRENT_ACCOUNTS': {
-      const rawCookies = await getAllXCookies(context.storeId);
-      const meta = extractSessionMeta(rawCookies);
-      const authMultiVal = findPreferredCookieValue(rawCookies, AUTH_MULTI_NAME);
-      const authMultiEntries = parseAuthMulti(authMultiVal);
-
-      if (!meta.hasAuthToken && authMultiEntries.length === 0) {
-        throw new Error('ログイン中のXアカウントが見つかりません');
-      }
-
-      const ct0Val = findPreferredCookieValue(rawCookies, 'ct0');
-      const profileMap = await fetchMultiAccountProfiles({
-        tab: context.tab,
-        windowId: context.windowId,
-        storeId: context.storeId,
-        ct0: ct0Val,
-      });
-      const scraped = meta.hasAuthToken ? await resolveBestScrapedProfile(context) : null;
-
-      let importedCount = 0;
-      let updatedCount = 0;
-      let skippedInvalidCount = 0;
-
-      if (meta.hasAuthToken) {
-        const filteredCookies = filterCookiesForSave(rawCookies, {
-          excludeAuthMulti: state.settings.excludeAuthMulti,
-        });
-        const activeProfile = meta.userId ? profileMap.get(meta.userId) : null;
-        const activeResult = upsertAccount(state, {
-          userId: meta.userId || '',
-          screenName: activeProfile?.screenName || scraped?.screenName || '',
-          displayName: activeProfile?.displayName || scraped?.displayName || '',
-          avatarUrl: activeProfile?.avatarUrl || scraped?.avatarUrl || '',
-          cookies: filteredCookies,
-        });
-        state = activeResult.state;
-        if (activeResult.isNew) {
-          importedCount += 1;
-        } else {
-          updatedCount += 1;
-        }
-      }
-
-      for (const { userId, authToken } of authMultiEntries) {
-        if (meta.hasAuthToken && meta.userId && userId === meta.userId) {
-          continue;
-        }
-
-        const profile = profileMap.get(userId);
-        if (profile && profile.isAuthValid === false) {
-          skippedInvalidCount += 1;
-          continue;
-        }
-
-        const isolatedCookies = buildAccountCookiesFromAuthMulti(rawCookies, {
-          userId,
-          authToken,
-        });
-        const entryResult = upsertAccount(state, {
-          userId,
-          displayName: profile?.displayName || '',
-          screenName: profile?.screenName || '',
-          avatarUrl: profile?.avatarUrl || '',
-          cookies: isolatedCookies,
-        });
-        state = entryResult.state;
-        if (entryResult.isNew) {
-          importedCount += 1;
-        } else {
-          updatedCount += 1;
-        }
-      }
-
-      await saveState(state);
-      const status = await buildStatusResponse(state, context, scraped);
+      const result = await importAllCurrentAccounts(state, context);
+      const status = await buildStatusResponse(result.state, context, result.scraped);
       return {
         ...status,
-        importedCount,
-        updatedCount,
-        skippedInvalidCount,
+        importedCount: result.importedCount,
+        updatedCount: result.updatedCount,
+        skippedInvalidCount: result.skippedInvalidCount,
       };
     }
 
@@ -280,6 +333,7 @@ async function handleMessage(message) {
               displayName: scraped?.displayName || currentSaved.displayName,
               avatarUrl: scraped?.avatarUrl || currentSaved.avatarUrl,
               cookies: refreshedCookies,
+              preserveLastUsedAt: true,
             });
             state = updated.state;
           }
@@ -318,7 +372,10 @@ async function handleMessage(message) {
         currentMeta.userId && state.accounts.some((acc) => acc.userId === currentMeta.userId)
       );
 
-      if (
+      if (message.importAllFirst === true) {
+        const imported = await importAllCurrentAccounts(state, context);
+        state = imported.state;
+      } else if (
         currentMeta.hasAuthToken &&
         (message.saveCurrentFirst || (state.settings.autoUpdateOnSwitch && isAlreadySaved))
       ) {
@@ -343,6 +400,7 @@ async function handleMessage(message) {
         displayName: message.displayName,
         screenName: message.screenName,
         memo: message.memo,
+        tags: message.tags,
         pinned: message.pinned,
       });
       if (!updated.account) {
@@ -373,6 +431,9 @@ async function handleMessage(message) {
         ...(typeof message.settings?.excludeAuthMulti === 'boolean'
           ? { excludeAuthMulti: message.settings.excludeAuthMulti }
           : {}),
+        ...(typeof message.settings?.closePopupOnSwitch === 'boolean'
+          ? { closePopupOnSwitch: message.settings.closePopupOnSwitch }
+          : {}),
       };
       state = { ...state, settings: nextSettings };
       await saveState(state);
@@ -400,7 +461,30 @@ async function handleMessage(message) {
   }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+const MUTATING_ACTIONS = new Set([
+  'SAVE_CURRENT_ACCOUNT',
+  'IMPORT_ALL_CURRENT_ACCOUNTS',
+  'SWITCH_ACCOUNT',
+  'PREPARE_NEW_LOGIN',
+  'UPDATE_ACCOUNT_META',
+  'DELETE_ACCOUNT',
+  'UPDATE_SETTINGS',
+  'IMPORT_DATA',
+]);
+
+function handleMessage(message) {
+  if (MUTATING_ACTIONS.has(message?.type)) {
+    return enqueueMutation(() => executeMessage(message));
+  }
+  return executeMessage(message);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender?.id !== chrome.runtime.id) {
+    sendResponse({ ok: false, error: '不正な送信元からのリクエストです' });
+    return false;
+  }
+
   handleMessage(message)
     .then((data) => sendResponse({ ok: true, data }))
     .catch((err) =>
