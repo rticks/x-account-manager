@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — X Account Manager</title>
+    <style>
+      :root {
+        --bg: #080808;
+        --surface: #101010;
+        --border: #242424;
+        --text: #f2f2f2;
+        --muted: #888888;
+        --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        border-radius: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN",
+          "Yu Gothic UI", Meiryo, sans-serif;
+        font-size: 14.5px;
+        line-height: 1.75;
+      }
+      .wrap {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      nav {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding-bottom: 16px;
+        margin-bottom: 28px;
+        border-bottom: 1px solid var(--border);
+      }
+      nav a {
+        color: var(--text);
+        text-decoration: none;
+        font-family: var(--mono);
+        font-size: 12.5px;
+        border: 1px solid var(--border);
+        padding: 5px 10px;
+        background: var(--surface);
+      }
+      nav a:hover {
+        border-color: var(--text);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 26px;
+        letter-spacing: -0.02em;
+      }
+      .meta {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 28px;
+      }
+      section {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        padding: 22px 24px;
+        margin-bottom: 20px;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 17px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 8px;
+      }
+      h3 {
+        margin: 18px 0 6px;
+        font-size: 14.5px;
+      }
+      p,
+      li {
+        color: #d8d8d8;
+      }
+      ul {
+        padding-left: 20px;
+        margin: 6px 0 12px;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 12.5px;
+        background: #181818;
+        border: 1px solid var(--border);
+        padding: 1px 5px;
+      }
+      a {
+        color: #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <nav>
+        <a href="./">X Account Manager</a>
+        <a href="https://github.com/rticks/x-account-manager">GitHub</a>
+      </nav>
+
+      <h1>プライバシーポリシー / Privacy Policy</h1>
+      <div class="meta">X Account Manager ・ Last Updated: 2026-11-22</div>
+
+      <section lang="ja">
+        <h2>日本語</h2>
+        <p>
+          <strong>X Account Manager</strong>（以下「本拡張機能」）は、X (<code>x.com</code> /
+          <code>twitter.com</code>) の複数アカウントのセッション Cookie をユーザーのブラウザ内に保存し、ワンクリックでアカウントを切り替えられるようにするツールです。
+        </p>
+
+        <h3>1. 収集・保存するデータ</h3>
+        <p>
+          本拡張機能は、ユーザーが操作を行ったときに限り、以下のデータを
+          <strong>ユーザーのブラウザローカル領域（<code>chrome.storage.local</code>）にのみ</strong>
+          保存します。
+        </p>
+        <ul>
+          <li><code>x.com</code> および <code>twitter.com</code> の認証・セッション用 Cookie（<code>auth_token</code>, <code>ct0</code>, <code>twid</code> 等）</li>
+          <li>アカウント識別用の公開プロフィール情報（ユーザー ID、表示名、<code>@ユーザー名</code>、プロフィール画像 URL、ユーザーが入力したメモ・タグ）</li>
+          <li>拡張機能の動作設定</li>
+        </ul>
+
+        <h3>2. データの利用目的</h3>
+        <ul>
+          <li>ブラウザ上の X セッション Cookie を切り替えてアカウントを変更する機能</li>
+          <li>保存済みアカウント一覧の表示、検索、タグ付け、並べ替え、編集機能</li>
+          <li>ユーザーが明示的に実行した JSON エクスポート／インポート機能</li>
+        </ul>
+
+        <h3>3. 外部送信・第三者提供の禁止</h3>
+        <ul>
+          <li>
+            本拡張機能は、開発者のサーバーや外部の第三者サービス、解析ツールへユーザーの Cookie、認証トークン、閲覧履歴、個人情報を
+            <strong>一切送信・収集しません</strong>。
+          </li>
+          <li>
+            「全件取込」等の操作を実行した際に限り、ユーザーのブラウザから X 公式の同一オリジンエンドポイント（<code>https://x.com/i/api/1.1/account/multi/list.json</code>）へ現在ログイン中のアカウント一覧（表示名・<code>@ユーザー名</code>・アイコン URL）を取得する読み取り専用リクエストを行います。
+          </li>
+        </ul>
+
+        <h3>4. データの管理と削除</h3>
+        <ul>
+          <li>ユーザーは拡張機能のポップアップ画面から、いつでも個別のアカウントデータ削除、または拡張機能のアンインストールによる全データの完全消去を行えます。</li>
+          <li>JSON エクスポートファイルには <code>auth_token</code> が含まれるため、ユーザー自身の責任において安全に管理してください。</li>
+        </ul>
+      </section>
+
+      <section lang="en">
+        <h2>English</h2>
+        <p>
+          <strong>X Account Manager</strong> ("the Extension") allows users to store X
+          (<code>x.com</code> / <code>twitter.com</code>) session cookies locally in their browser and switch between multiple accounts with one click.
+        </p>
+
+        <h3>1. Data Collected &amp; Stored</h3>
+        <p>
+          Only when triggered by the user, the Extension stores the following data
+          <strong>exclusively in local browser storage (<code>chrome.storage.local</code>)</strong>:
+        </p>
+        <ul>
+          <li>Session and authentication cookies for <code>x.com</code> and <code>twitter.com</code> (<code>auth_token</code>, <code>ct0</code>, <code>twid</code>, etc.)</li>
+          <li>Public account metadata for display (user ID, display name, <code>@username</code>, avatar URL, and user-entered memos/tags)</li>
+          <li>Extension preferences</li>
+        </ul>
+
+        <h3>2. How Data Is Used</h3>
+        <ul>
+          <li>Replacing active X session cookies in the browser to switch accounts</li>
+          <li>Displaying, searching, tagging, sorting, and organizing saved accounts</li>
+          <li>User-initiated JSON backup export and import</li>
+        </ul>
+
+        <h3>3. No Remote Collection or Third-Party Sharing</h3>
+        <ul>
+          <li>
+            The Extension <strong>does not transmit, sell, or share</strong> cookies, authentication tokens, browsing history, or personal data to any developer-operated server, third party, or analytics service.
+          </li>
+          <li>
+            Only when the user explicitly triggers bulk import or profile enrichment does the browser send a read-only request directly to X's own endpoint (<code>https://x.com/i/api/1.1/account/multi/list.json</code>) to fetch display names, handles, and avatar URLs for the user's active session.
+          </li>
+        </ul>
+
+        <h3>4. Data Control &amp; Deletion</h3>
+        <ul>
+          <li>Users can delete any stored account inside the Extension popup at any time, or uninstall the Extension to remove all locally stored data.</li>
+          <li>Exported JSON backup files contain <code>auth_token</code> values; users should store them securely and never share them publicly.</li>
+        </ul>
+
+        <h3>Contact</h3>
+        <p>
+          GitHub Issues:
+          <a href="https://github.com/rticks/x-account-manager/issues">https://github.com/rticks/x-account-manager/issues</a>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

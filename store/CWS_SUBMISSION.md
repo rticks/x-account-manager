@@ -20,7 +20,7 @@ Chrome Web Store API の仕様上、**初回の 1 回目のみ** Developer Dashb
   `X (x.com) の複数アカウントをCookieごとローカル保存し、5アカウント制限を超えてワンクリック切替できるアカウント管理拡張機能。`
 - **カテゴリ**: `ツール` / `生産性向上`（Productivity / Tools）
 - **プライバシーポリシー URL**:
-  `https://github.com/rticks/x-account-manager/blob/main/PRIVACY.md`
+  `https://rticks.github.io/x-account-manager/privacy.html`
 
 ### 3. プライバシー審査欄（コピペ用）
 
