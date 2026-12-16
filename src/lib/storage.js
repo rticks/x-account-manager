@@ -1,4 +1,4 @@
-import { extractSessionMeta, filterCookiesForSave } from './cookie-utils.js';
+import { extractAuthTokenValue, extractSessionMeta, filterCookiesForSave } from './cookie-utils.js';
 
 export const STORAGE_KEY = 'xam_state_v1';
 export const BACKUP_FORMAT = 'x-account-manager-backup';
@@ -179,6 +179,31 @@ export async function saveState(state, storageArea = getDefaultStorageArea()) {
 }
 
 /**
+ * Finds an existing saved account by userId, id, or fallback auth_token (for twid-less accounts).
+ * @param {Array<object>} accounts
+ * @param {{ id?: string, userId?: string, authToken?: string }} [criteria]
+ * @returns {object | null}
+ */
+export function findMatchingAccount(accounts, { id = '', userId = '', authToken = '' } = {}) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  if (userId) {
+    const byUserId = list.find((acc) => acc.userId === userId);
+    if (byUserId) return byUserId;
+  }
+  if (id) {
+    const byId = list.find((acc) => acc.id === id);
+    if (byId) return byId;
+  }
+  if (authToken) {
+    const byToken = list.find(
+      (acc) => (!acc.userId || !userId) && extractAuthTokenValue(acc.cookies) === authToken
+    );
+    if (byToken) return byToken;
+  }
+  return null;
+}
+
+/**
  * Inserts or updates an account in state, preserving non-empty metadata on refresh.
  * @param {object} state
  * @param {object} input
@@ -203,19 +228,18 @@ export function upsertAccount(
 ) {
   const list = Array.isArray(state?.accounts) ? [...state.accounts] : [];
   const meta = extractSessionMeta(cookies);
+  const incomingAuthToken = extractAuthTokenValue(cookies);
   const resolvedUserId =
     typeof userId === 'string' && userId.trim() ? userId.trim() : meta.userId || '';
-  const resolvedId =
-    typeof id === 'string' && id.trim()
-      ? id.trim()
-      : resolvedUserId
-        ? `uid:${resolvedUserId}`
-        : generateFallbackId();
+  const explicitId = typeof id === 'string' && id.trim() ? id.trim() : '';
+  const resolvedId = explicitId || (resolvedUserId ? `uid:${resolvedUserId}` : generateFallbackId());
 
-  const existingIndex = list.findIndex((acc) => {
-    if (resolvedUserId && acc.userId === resolvedUserId) return true;
-    return acc.id === resolvedId;
+  const matched = findMatchingAccount(list, {
+    id: explicitId || (resolvedUserId ? resolvedId : ''),
+    userId: resolvedUserId,
+    authToken: incomingAuthToken,
   });
+  const existingIndex = matched ? list.indexOf(matched) : -1;
 
   const cleanScreenName = normalizeScreenName(screenName);
   const cleanDisplayName = typeof displayName === 'string' ? displayName.trim() : '';

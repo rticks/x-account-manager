@@ -180,9 +180,42 @@ export function extractSessionMeta(cookies) {
     hasAuthToken,
     hasCt0,
     hasAuthMulti,
-    cookieCount: list.length,
+    cookieCount: sorted.length,
     multiAccountUserIds: Array.from(multiSet),
   };
+}
+
+/**
+ * Extracts the preferred first-party X `auth_token` value from a cookie array.
+ * For internal storage/matching use only; never pass to popup UI.
+ * @param {Array<object>} cookies
+ * @returns {string}
+ */
+export function extractAuthTokenValue(cookies) {
+  const list = Array.isArray(cookies) ? cookies : [];
+  let fallback = '';
+
+  for (const cookie of list) {
+    if (
+      !cookie ||
+      typeof cookie.name !== 'string' ||
+      cookie.name !== 'auth_token' ||
+      typeof cookie.value !== 'string' ||
+      cookie.value.length === 0 ||
+      !isXDomain(cookie.domain) ||
+      !isFirstPartyOrUnpartitioned(cookie)
+    ) {
+      continue;
+    }
+    if (isPrimaryXDomain(cookie.domain)) {
+      return cookie.value;
+    }
+    if (!fallback) {
+      fallback = cookie.value;
+    }
+  }
+
+  return fallback;
 }
 
 /**

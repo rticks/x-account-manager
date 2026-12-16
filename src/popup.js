@@ -99,6 +99,8 @@ function renderAvatar(container, avatarUrl, fallbackText) {
     const img = document.createElement('img');
     img.src = safeUrl;
     img.alt = '';
+    img.decoding = 'async';
+    img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';
     img.addEventListener('error', () => {
       container.replaceChildren();
@@ -223,14 +225,14 @@ function renderCurrentSession() {
   }
 
   const displayName =
-    scraped?.displayName ||
     savedMatch?.displayName ||
-    (scraped?.screenName ? `@${scraped.screenName}` : '') ||
+    scraped?.displayName ||
     (savedMatch?.screenName ? `@${savedMatch.screenName}` : '') ||
+    (scraped?.screenName ? `@${scraped.screenName}` : '') ||
     'ログイン中';
 
-  const screenName = scraped?.screenName || savedMatch?.screenName || '';
-  const avatarUrl = scraped?.avatarUrl || savedMatch?.avatarUrl || '';
+  const screenName = savedMatch?.screenName || scraped?.screenName || '';
+  const avatarUrl = savedMatch?.avatarUrl || scraped?.avatarUrl || '';
   const fallbackInitial = (displayName || screenName || '@').slice(0, 1).toUpperCase();
 
   renderAvatar(ui.currentAvatar, avatarUrl, fallbackInitial);
@@ -251,6 +253,12 @@ function renderCurrentSession() {
   const subtext = screenName ? `@${screenName}` : '';
   ui.currentSubtext.textContent = subtext;
   ui.currentSubtext.classList.toggle('hidden', !subtext);
+}
+
+function updateSearchAffordances() {
+  const hasQuery = searchQuery.length > 0;
+  ui.clearSearchBtn.classList.toggle('hidden', !hasQuery);
+  ui.searchHintKbd.classList.toggle('hidden', hasQuery);
 }
 
 function renderControls() {
@@ -274,9 +282,7 @@ function renderControls() {
   ui.searchWrap.classList.toggle('hidden', !showSearch);
   ui.filterBar.classList.toggle('hidden', !showFilters);
 
-  const hasQuery = searchQuery.length > 0;
-  ui.clearSearchBtn.classList.toggle('hidden', !hasQuery);
-  ui.searchHintKbd.classList.toggle('hidden', hasQuery);
+  updateSearchAffordances();
 
   if (!showFilters) {
     ui.filterBar.replaceChildren();
@@ -354,7 +360,7 @@ function createKebabItem(icon, label, extraClass, onClick) {
   return btn;
 }
 
-function renderAccountCard(account, index, totalCount) {
+function renderAccountCard(account) {
   const isCurrent = isCurrentAccount(account);
   const isSelected = selectedAccountId === account.id;
 
@@ -481,8 +487,7 @@ function renderAccountCard(account, index, totalCount) {
 
   if (openMenuAccountId === account.id) {
     const menu = document.createElement('div');
-    const flipUp = totalCount >= 3 && index >= totalCount - 2;
-    menu.className = `kebab-menu${flipUp ? ' flip-up' : ''}`;
+    menu.className = 'kebab-menu';
     menu.setAttribute('role', 'menu');
     menu.addEventListener('click', (e) => e.stopPropagation());
 
@@ -491,7 +496,10 @@ function renderAccountCard(account, index, totalCount) {
         account.pinned ? '☆' : '★',
         account.pinned ? 'ピン留めを解除' : '上部にピン留め',
         '',
-        () => handleTogglePin(account)
+        () => {
+          renderAccountsList();
+          handleTogglePin(account);
+        }
       )
     );
     menu.appendChild(
@@ -579,10 +587,25 @@ function renderAccountsList() {
   ui.noSearchResults.classList.add('hidden');
 
   const fragment = document.createDocumentFragment();
-  filtered.forEach((acc, index) => {
-    fragment.appendChild(renderAccountCard(acc, index, filtered.length));
-  });
+  for (const acc of filtered) {
+    fragment.appendChild(renderAccountCard(acc));
+  }
   ui.accountsList.replaceChildren(fragment);
+
+  if (openMenuAccountId) {
+    const menu = ui.accountsList.querySelector('.kebab-menu');
+    const card = menu?.closest('.account-card');
+    if (menu && card) {
+      const viewRect = ui.mainView.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const overflowsBottom = menuRect.bottom > viewRect.bottom - 4;
+      const fitsAbove = cardRect.top - menuRect.height >= viewRect.top + 4;
+      if (overflowsBottom && fitsAbove) {
+        menu.classList.add('flip-up');
+      }
+    }
+  }
 }
 
 function renderSettings() {
@@ -861,6 +884,7 @@ async function handleExportSingle(account) {
 }
 
 async function importJsonText(rawText) {
+  if (isBusy) return;
   const trimmed = rawText.trim();
   if (!trimmed) {
     showToast('JSONを入力してください', 'error');
@@ -911,11 +935,23 @@ function moveKeyboardSelection(delta) {
       : (currentIdx + delta + filtered.length) % filtered.length;
 
   selectedAccountId = filtered[nextIdx].id;
-  renderAccountsList();
 
-  const card = ui.accountsList.querySelector(
+  const prevSelected = ui.accountsList.querySelector('.account-card.kb-selected');
+  if (prevSelected && prevSelected.dataset.accountId !== selectedAccountId) {
+    prevSelected.classList.remove('kb-selected');
+  }
+
+  let card = ui.accountsList.querySelector(
     `[data-account-id="${CSS.escape(selectedAccountId)}"]`
   );
+  if (card) {
+    card.classList.add('kb-selected');
+  } else {
+    renderAccountsList();
+    card = ui.accountsList.querySelector(
+      `[data-account-id="${CSS.escape(selectedAccountId)}"]`
+    );
+  }
   card?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -958,7 +994,7 @@ function handleKeydown(event) {
       event.preventDefault();
       searchQuery = '';
       ui.searchInput.value = '';
-      renderControls();
+      updateSearchAffordances();
       renderAccountsList();
       return;
     }
@@ -986,7 +1022,10 @@ function handleKeydown(event) {
     return;
   }
 
-  if (event.key === 'Enter' && (!isTyping || event.target === ui.searchInput)) {
+  const isInteractive = Boolean(
+    event.target?.closest?.('button, a, [role="button"], [role="menuitem"], summary')
+  );
+  if (event.key === 'Enter' && !isInteractive && (!isTyping || event.target === ui.searchInput)) {
     const filtered = getFilteredAccounts();
     if (filtered.length === 0) return;
 
@@ -1034,13 +1073,13 @@ function bindEvents() {
 
   ui.searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value.trim();
-    renderControls();
+    updateSearchAffordances();
     renderAccountsList();
   });
   ui.clearSearchBtn.addEventListener('click', () => {
     searchQuery = '';
     ui.searchInput.value = '';
-    renderControls();
+    updateSearchAffordances();
     renderAccountsList();
     ui.searchInput.focus();
   });

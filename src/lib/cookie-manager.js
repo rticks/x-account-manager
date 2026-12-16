@@ -53,10 +53,13 @@ export async function getAllXCookies(storeId) {
 /**
  * Removes all X / Twitter cookies in the given cookie store (local only, no server logout).
  * @param {string} storeId
+ * @param {Array<chrome.cookies.Cookie> | null} [existingCookies]
  * @returns {Promise<number>} Number of cookies removed
  */
-export async function clearAllXCookies(storeId) {
-  const cookies = await getAllXCookies(storeId);
+export async function clearAllXCookies(storeId, existingCookies = null) {
+  const cookies = Array.isArray(existingCookies)
+    ? existingCookies
+    : await getAllXCookies(storeId);
   let removed = 0;
 
   await Promise.all(
@@ -88,27 +91,31 @@ export async function clearAllXCookies(storeId) {
   return removed;
 }
 
-async function setPreparedCookies(prepared, storeId) {
+async function setPreparedCookies(prepared) {
+  const deduped = new Map();
+  for (const details of prepared) {
+    const partitionStr = JSON.stringify(details.partitionKey || null);
+    const key = `${details.domain || details.url}|${details.path || '/'}|${details.name}|${partitionStr}`;
+    deduped.set(key, details);
+  }
+
   let applied = 0;
   let failed = 0;
 
-  for (const details of prepared) {
-    let setOk = false;
-    try {
-      const result = await chrome.cookies.set(details);
-      if (result) {
-        setOk = true;
+  await Promise.all(
+    Array.from(deduped.values()).map(async (details) => {
+      try {
+        const result = await chrome.cookies.set(details);
+        if (result) {
+          applied += 1;
+          return;
+        }
+      } catch {
+        // Ignore individual set errors and count as failed below.
       }
-    } catch {
-      setOk = false;
-    }
-
-    if (setOk) {
-      applied += 1;
-    } else {
       failed += 1;
-    }
-  }
+    })
+  );
 
   return { applied, failed };
 }
@@ -118,9 +125,10 @@ async function setPreparedCookies(prepared, storeId) {
  * clears existing X cookies, and applies the saved account cookies.
  * @param {Array<object>} cookies
  * @param {string} storeId
- * @returns {Promise<{ applied: number, failed: number }>}
+ * @param {{ previousCookies?: Array<chrome.cookies.Cookie> | null }} [options]
+ * @returns {Promise<{ applied: number, failed: number, verifiedCookies: Array<chrome.cookies.Cookie> }>}
  */
-export async function applyAccountCookies(cookies, storeId) {
+export async function applyAccountCookies(cookies, storeId, { previousCookies = null } = {}) {
   if (!Array.isArray(cookies) || cookies.length === 0) {
     throw new Error('保存されたCookieが空のため切り替えできません');
   }
@@ -144,26 +152,28 @@ export async function applyAccountCookies(cookies, storeId) {
     throw new Error('保存されたCookieに有効な auth_token がないか期限切れのため切り替えを中断しました');
   }
 
-  const previousCookies = await getAllXCookies(storeId);
-  await clearAllXCookies(storeId);
+  const prevSnapshot = Array.isArray(previousCookies)
+    ? previousCookies
+    : await getAllXCookies(storeId);
+  await clearAllXCookies(storeId, prevSnapshot);
 
-  const { applied, failed } = await setPreparedCookies(prepared, storeId);
+  const { applied, failed } = await setPreparedCookies(prepared);
 
   const verifiedCookies = await getAllXCookies(storeId);
   const meta = extractSessionMeta(verifiedCookies);
   if (!meta.hasAuthToken) {
     // Best-effort rollback so failed switch does not leave user signed out unnecessarily.
-    if (previousCookies.length > 0) {
-      await clearAllXCookies(storeId).catch(() => {});
-      const rollbackDetails = previousCookies
+    if (prevSnapshot.length > 0) {
+      await clearAllXCookies(storeId, verifiedCookies).catch(() => {});
+      const rollbackDetails = prevSnapshot
         .map((c) => toSetDetails(c, storeId, Date.now() / 1000))
         .filter(Boolean);
-      await setPreparedCookies(rollbackDetails, storeId).catch(() => {});
+      await setPreparedCookies(rollbackDetails).catch(() => {});
     }
     throw new Error('auth_token Cookieの適用に失敗しました。Cookieが期限切れか無効の可能性があります。');
   }
 
-  return { applied, failed };
+  return { applied, failed, verifiedCookies };
 }
 
 /**

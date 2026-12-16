@@ -5,6 +5,7 @@ import {
   buildAccountCookiesFromAuthMulti,
   buildCookieUrl,
   dedupeCookies,
+  extractAuthTokenValue,
   extractSessionMeta,
   filterCookiesForSave,
   isFirstPartyOrUnpartitioned,
@@ -497,4 +498,29 @@ test('filterCookiesForSave rejects non-X domains and cross-site partitioned cook
     saved.map((c) => c.name),
     ['auth_token', 'fp_part']
   );
+});
+
+test('extractSessionMeta counts only filtered first-party X cookies and extractAuthTokenValue prefers x.com', () => {
+  const mixed = [
+    { name: 'auth_token', value: 'tw-token', domain: '.twitter.com' },
+    { name: 'auth_token', value: 'x-token', domain: '.x.com' },
+    { name: 'auth_token', value: 'other-site', domain: '.box.com' },
+    {
+      name: 'auth_token',
+      value: 'cross-site-tok',
+      domain: '.x.com',
+      partitionKey: { topLevelSite: 'https://example.com' },
+    },
+    { name: 'SID', value: 'google-sid', domain: '.google.com' },
+  ];
+
+  const meta = extractSessionMeta(mixed);
+  assert.equal(meta.hasAuthToken, true);
+  assert.equal(meta.cookieCount, 2);
+  assert.equal(extractAuthTokenValue(mixed), 'x-token');
+  assert.equal(
+    extractAuthTokenValue([{ name: 'auth_token', value: 'tw-only', domain: '.twitter.com' }]),
+    'tw-only'
+  );
+  assert.equal(extractAuthTokenValue([{ name: 'ct0', value: 'csrf', domain: '.x.com' }]), '');
 });

@@ -6,6 +6,7 @@ import {
   buildExportPayload,
   createDefaultState,
   deleteAccount,
+  findMatchingAccount,
   loadState,
   mergeImportPayload,
   normalizeTags,
@@ -267,4 +268,64 @@ test('normalizeTags, tags persistence, preserveLastUsedAt, closePopupOnSwitch, a
     mixedImport.state.accounts[0].cookies.map((c) => c.domain),
     ['.x.com', '.x.com']
   );
+});
+
+test('findMatchingAccount and upsertAccount backfill twid without creating duplicates for twid-less accounts', () => {
+  const rawAuthOnly = [
+    {
+      name: 'auth_token',
+      value: 'tok-no-twid',
+      domain: '.x.com',
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'no_restriction',
+      hostOnly: false,
+      session: false,
+      expirationDate: 2_000_000_000,
+    },
+  ];
+
+  const initialMerge = mergeImportPayload(createDefaultState(), rawAuthOnly, 1000);
+  assert.equal(initialMerge.importedCount, 1);
+  assert.equal(initialMerge.state.accounts[0].userId, '');
+  const savedId = initialMerge.state.accounts[0].id;
+
+  const { state: editedState } = updateAccountMeta(
+    initialMerge.state,
+    savedId,
+    { displayName: 'Custom Twidless', memo: 'Important', tags: '#work' },
+    1500
+  );
+
+  // Match by fallback auth_token when twid is not yet present
+  const foundByToken = findMatchingAccount(editedState.accounts, {
+    userId: '',
+    authToken: 'tok-no-twid',
+  });
+  assert.equal(foundByToken?.id, savedId);
+
+  // After switching, X sets twid; findMatchingAccount matches even when userId is now known
+  const foundAfterTwid = findMatchingAccount(editedState.accounts, {
+    userId: '777',
+    authToken: 'tok-no-twid',
+  });
+  assert.equal(foundAfterTwid?.id, savedId);
+
+  // Saving session with twid backfills userId on existing record instead of duplicating
+  const refreshed = upsertAccount(editedState, {
+    userId: '777',
+    screenName: 'seven',
+    displayName: '',
+    cookies: makeCookies('777', 'tok-no-twid'),
+    now: 2000,
+  });
+
+  assert.equal(refreshed.isNew, false);
+  assert.equal(refreshed.state.accounts.length, 1);
+  assert.equal(refreshed.account.id, savedId);
+  assert.equal(refreshed.account.userId, '777');
+  assert.equal(refreshed.account.displayName, 'Custom Twidless');
+  assert.equal(refreshed.account.memo, 'Important');
+  assert.deepEqual(refreshed.account.tags, ['work']);
 });

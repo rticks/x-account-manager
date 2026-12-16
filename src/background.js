@@ -1,6 +1,7 @@
 import {
   AUTH_MULTI_NAME,
   buildAccountCookiesFromAuthMulti,
+  extractAuthTokenValue,
   extractSessionMeta,
   filterCookiesForSave,
   isPrimaryXDomain,
@@ -13,12 +14,12 @@ import {
   findXTabs,
   getAllXCookies,
   refreshXTabsAfterSwitch,
-  resolveStoreId,
   scrapeProfileFromTab,
 } from './lib/cookie-manager.js';
 import {
   buildExportPayload,
   deleteAccount,
+  findMatchingAccount,
   loadState,
   mergeImportPayload,
   saveState,
@@ -31,8 +32,16 @@ import {
 const X_LOGIN_URL = 'https://x.com/i/flow/login';
 
 async function getActiveTabContext() {
-  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const storeId = await resolveStoreId(activeTab?.id);
+  const [[activeTab], stores] = await Promise.all([
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+    chrome.cookies.getAllCookieStores(),
+  ]);
+  const tabId = activeTab?.id;
+  const matchedStore =
+    typeof tabId === 'number'
+      ? stores.find((store) => Array.isArray(store.tabIds) && store.tabIds.includes(tabId))
+      : null;
+  const storeId = matchedStore?.id || stores[0]?.id || '0';
   return {
     tab: activeTab || null,
     windowId: activeTab?.windowId,
@@ -66,19 +75,37 @@ async function resolveBestScrapedProfile({ tab, windowId, storeId }) {
   return null;
 }
 
-async function buildStatusResponse(state, context, scrapedProfile = undefined) {
-  const cookies = await getAllXCookies(context.storeId);
+async function buildStatusResponse(
+  state,
+  context,
+  scrapedProfile = undefined,
+  preloadedCookies = null
+) {
+  const cookies = Array.isArray(preloadedCookies)
+    ? preloadedCookies
+    : await getAllXCookies(context.storeId);
   const meta = extractSessionMeta(cookies);
   const isLoggedIn = meta.hasAuthToken;
+  const currentAuthToken = isLoggedIn ? extractAuthTokenValue(cookies) : '';
+
+  const matchedAccount = isLoggedIn
+    ? findMatchingAccount(state.accounts, {
+        userId: meta.userId || '',
+        authToken: currentAuthToken,
+      })
+    : null;
 
   let resolvedProfile = scrapedProfile;
   if (resolvedProfile === undefined) {
-    resolvedProfile = isLoggedIn ? await resolveBestScrapedProfile(context) : null;
+    const hasCompleteSavedProfile = Boolean(
+      matchedAccount &&
+        matchedAccount.displayName &&
+        matchedAccount.screenName &&
+        matchedAccount.avatarUrl
+    );
+    resolvedProfile =
+      isLoggedIn && !hasCompleteSavedProfile ? await resolveBestScrapedProfile(context) : null;
   }
-
-  const matchedAccount = isLoggedIn && meta.userId
-    ? state.accounts.find((acc) => acc.userId === meta.userId)
-    : null;
 
   const multiAccountUserIds = Array.isArray(meta.multiAccountUserIds)
     ? meta.multiAccountUserIds
@@ -118,8 +145,15 @@ function findPreferredCookieValue(cookies, name) {
   return anyCookie ? anyCookie.value : '';
 }
 
-async function saveCurrentSessionCookies(state, context, overrides = {}) {
-  const rawCookies = await getAllXCookies(context.storeId);
+async function saveCurrentSessionCookies(
+  state,
+  context,
+  overrides = {},
+  { existingCookies = null, preserveExistingProfile = false } = {}
+) {
+  const rawCookies = Array.isArray(existingCookies)
+    ? existingCookies
+    : await getAllXCookies(context.storeId);
   const meta = extractSessionMeta(rawCookies);
   if (!meta.hasAuthToken) {
     throw new Error('現在ログイン中のXアカウント（auth_token）が見つかりません');
@@ -129,10 +163,30 @@ async function saveCurrentSessionCookies(state, context, overrides = {}) {
     excludeAuthMulti: state.settings.excludeAuthMulti,
   });
 
-  let scraped = await resolveBestScrapedProfile(context);
-  let screenName = overrides.screenName || scraped?.screenName || '';
-  let displayName = overrides.displayName || scraped?.displayName || '';
-  let avatarUrl = overrides.avatarUrl || scraped?.avatarUrl || '';
+  const existing = findMatchingAccount(state.accounts, {
+    userId: meta.userId || '',
+    authToken: extractAuthTokenValue(rawCookies),
+  });
+
+  let scraped = null;
+  let screenName;
+  let displayName;
+  let avatarUrl;
+
+  if (preserveExistingProfile && existing) {
+    const needsScrape = !existing.screenName || !existing.displayName || !existing.avatarUrl;
+    if (needsScrape) {
+      scraped = await resolveBestScrapedProfile(context);
+    }
+    screenName = overrides.screenName || existing.screenName || scraped?.screenName || '';
+    displayName = overrides.displayName || existing.displayName || scraped?.displayName || '';
+    avatarUrl = overrides.avatarUrl || existing.avatarUrl || scraped?.avatarUrl || '';
+  } else {
+    scraped = await resolveBestScrapedProfile(context);
+    screenName = overrides.screenName || scraped?.screenName || '';
+    displayName = overrides.displayName || scraped?.displayName || '';
+    avatarUrl = overrides.avatarUrl || scraped?.avatarUrl || '';
+  }
 
   if ((!screenName || !displayName || !avatarUrl) && meta.userId) {
     const ct0Val = findPreferredCookieValue(rawCookies, 'ct0');
@@ -169,11 +223,14 @@ async function saveCurrentSessionCookies(state, context, overrides = {}) {
     account: result.account,
     isNew: result.isNew,
     scraped,
+    rawCookies,
   };
 }
 
-async function importAllCurrentAccounts(state, context) {
-  const rawCookies = await getAllXCookies(context.storeId);
+async function importAllCurrentAccounts(state, context, { existingCookies = null } = {}) {
+  const rawCookies = Array.isArray(existingCookies)
+    ? existingCookies
+    : await getAllXCookies(context.storeId);
   const meta = extractSessionMeta(rawCookies);
   const authMultiVal = findPreferredCookieValue(rawCookies, AUTH_MULTI_NAME);
   const authMultiEntries = parseAuthMulti(authMultiVal);
@@ -189,7 +246,14 @@ async function importAllCurrentAccounts(state, context) {
     storeId: context.storeId,
     ct0: ct0Val,
   });
-  const scraped = meta.hasAuthToken ? await resolveBestScrapedProfile(context) : null;
+  const activeApiProfile = meta.userId ? profileMap.get(meta.userId) : null;
+  const needsActiveScrape =
+    meta.hasAuthToken &&
+    (!activeApiProfile ||
+      !activeApiProfile.screenName ||
+      !activeApiProfile.displayName ||
+      !activeApiProfile.avatarUrl);
+  const scraped = needsActiveScrape ? await resolveBestScrapedProfile(context) : null;
 
   const baseNow = Date.now();
   let nextState = state;
@@ -201,12 +265,11 @@ async function importAllCurrentAccounts(state, context) {
     const filteredCookies = filterCookiesForSave(rawCookies, {
       excludeAuthMulti: nextState.settings.excludeAuthMulti,
     });
-    const activeProfile = meta.userId ? profileMap.get(meta.userId) : null;
     const activeResult = upsertAccount(nextState, {
       userId: meta.userId || '',
-      screenName: activeProfile?.screenName || scraped?.screenName || '',
-      displayName: activeProfile?.displayName || scraped?.displayName || '',
-      avatarUrl: activeProfile?.avatarUrl || scraped?.avatarUrl || '',
+      screenName: activeApiProfile?.screenName || scraped?.screenName || '',
+      displayName: activeApiProfile?.displayName || scraped?.displayName || '',
+      avatarUrl: activeApiProfile?.avatarUrl || scraped?.avatarUrl || '',
       cookies: filteredCookies,
       now: baseNow,
       lastUsedAt: baseNow,
@@ -260,6 +323,7 @@ async function importAllCurrentAccounts(state, context) {
     updatedCount,
     skippedInvalidCount,
     scraped,
+    rawCookies,
   };
 }
 
@@ -273,8 +337,8 @@ function enqueueMutation(fn) {
 
 async function executeMessage(message) {
   const type = message?.type;
-  const context = await getActiveTabContext();
-  let state = await loadState();
+  const [context, loadedState] = await Promise.all([getActiveTabContext(), loadState()]);
+  let state = loadedState;
 
   switch (type) {
     case 'GET_STATUS': {
@@ -289,7 +353,7 @@ async function executeMessage(message) {
         memo: message.memo,
         tags: message.tags,
       });
-      const status = await buildStatusResponse(saved.state, context, saved.scraped);
+      const status = await buildStatusResponse(saved.state, context, saved.scraped, saved.rawCookies);
       return {
         ...status,
         savedAccount: toPublicAccount(saved.account),
@@ -299,7 +363,12 @@ async function executeMessage(message) {
 
     case 'IMPORT_ALL_CURRENT_ACCOUNTS': {
       const result = await importAllCurrentAccounts(state, context);
-      const status = await buildStatusResponse(result.state, context, result.scraped);
+      const status = await buildStatusResponse(
+        result.state,
+        context,
+        result.scraped,
+        result.rawCookies
+      );
       return {
         ...status,
         importedCount: result.importedCount,
@@ -315,23 +384,29 @@ async function executeMessage(message) {
         throw new Error('指定されたアカウントが見つかりません');
       }
 
+      const currentCookies = await getAllXCookies(context.storeId);
+
       // Optionally refresh currently logged-in saved account's cookies before switching away.
       if (state.settings.autoUpdateOnSwitch) {
-        const currentCookies = await getAllXCookies(context.storeId);
         const currentMeta = extractSessionMeta(currentCookies);
-        if (currentMeta.hasAuthToken && currentMeta.userId) {
-          const currentSaved = state.accounts.find((acc) => acc.userId === currentMeta.userId);
+        if (currentMeta.hasAuthToken) {
+          const currentSaved = findMatchingAccount(state.accounts, {
+            userId: currentMeta.userId || '',
+            authToken: extractAuthTokenValue(currentCookies),
+          });
           if (currentSaved && currentSaved.id !== targetId) {
             const refreshedCookies = filterCookiesForSave(currentCookies, {
               excludeAuthMulti: state.settings.excludeAuthMulti,
             });
-            const scraped = await resolveBestScrapedProfile(context);
+            const needsScrape =
+              !currentSaved.screenName || !currentSaved.displayName || !currentSaved.avatarUrl;
+            const scraped = needsScrape ? await resolveBestScrapedProfile(context) : null;
             const updated = upsertAccount(state, {
               id: currentSaved.id,
-              userId: currentMeta.userId,
-              screenName: scraped?.screenName || currentSaved.screenName,
-              displayName: scraped?.displayName || currentSaved.displayName,
-              avatarUrl: scraped?.avatarUrl || currentSaved.avatarUrl,
+              userId: currentMeta.userId || currentSaved.userId,
+              screenName: currentSaved.screenName || scraped?.screenName || '',
+              displayName: currentSaved.displayName || scraped?.displayName || '',
+              avatarUrl: currentSaved.avatarUrl || scraped?.avatarUrl || '',
               cookies: refreshedCookies,
               preserveLastUsedAt: true,
             });
@@ -341,7 +416,9 @@ async function executeMessage(message) {
       }
 
       const target = state.accounts.find((acc) => acc.id === targetId);
-      const applyResult = await applyAccountCookies(target.cookies, context.storeId);
+      const applyResult = await applyAccountCookies(target.cookies, context.storeId, {
+        previousCookies: currentCookies,
+      });
 
       const now = Date.now();
       state = {
@@ -350,41 +427,60 @@ async function executeMessage(message) {
           acc.id === targetId ? { ...acc, lastUsedAt: now } : acc
         ),
       };
-      await saveState(state);
 
-      await refreshXTabsAfterSwitch({
-        windowId: context.windowId,
-        storeId: context.storeId,
-        reloadAll: state.settings.reloadAllXTabs,
-      });
+      await Promise.all([
+        saveState(state),
+        refreshXTabsAfterSwitch({
+          windowId: context.windowId,
+          storeId: context.storeId,
+          reloadAll: state.settings.reloadAllXTabs,
+        }),
+      ]);
 
-      const status = await buildStatusResponse(state, context, null);
+      const status = await buildStatusResponse(state, context, null, applyResult.verifiedCookies);
       return {
         ...status,
-        applyResult,
+        applyResult: {
+          applied: applyResult.applied,
+          failed: applyResult.failed,
+        },
       };
     }
 
     case 'PREPARE_NEW_LOGIN': {
       const currentCookies = await getAllXCookies(context.storeId);
       const currentMeta = extractSessionMeta(currentCookies);
-      const isAlreadySaved = Boolean(
-        currentMeta.userId && state.accounts.some((acc) => acc.userId === currentMeta.userId)
-      );
+      const matchedCurrent = currentMeta.hasAuthToken
+        ? findMatchingAccount(state.accounts, {
+            userId: currentMeta.userId || '',
+            authToken: extractAuthTokenValue(currentCookies),
+          })
+        : null;
+      const isAlreadySaved = Boolean(matchedCurrent);
 
       if (message.importAllFirst === true) {
-        const imported = await importAllCurrentAccounts(state, context);
+        const imported = await importAllCurrentAccounts(state, context, {
+          existingCookies: currentCookies,
+        });
         state = imported.state;
       } else if (
         currentMeta.hasAuthToken &&
         (message.saveCurrentFirst || (state.settings.autoUpdateOnSwitch && isAlreadySaved))
       ) {
-        const saved = await saveCurrentSessionCookies(state, context);
+        const saved = await saveCurrentSessionCookies(
+          state,
+          context,
+          {},
+          {
+            existingCookies: currentCookies,
+            preserveExistingProfile: !message.saveCurrentFirst,
+          }
+        );
         state = saved.state;
       }
 
       // Clear local cookies only; never hit X's server-side logout endpoint so saved tokens stay valid.
-      await clearAllXCookies(context.storeId);
+      await clearAllXCookies(context.storeId, currentCookies);
       await refreshXTabsAfterSwitch({
         windowId: context.windowId,
         storeId: context.storeId,
